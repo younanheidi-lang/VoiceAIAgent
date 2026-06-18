@@ -1,0 +1,333 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  SUPPORT_MANAGER
+  SUPPORT_AGENT
+  SALES_AGENT
+  BILLING_AGENT
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum AgentPresence {
+  AVAILABLE
+  BUSY
+  ON_CALL
+  AWAY
+  OFFLINE
+}
+
+enum CallDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum CallStatus {
+  RINGING
+  DIALING
+  ACTIVE
+  ON_HOLD
+  TRANSFERRING
+  COMPLETED
+  MISSED
+  FAILED
+  CALLBACK_REQUESTED
+}
+
+enum CallOutcome {
+  COMPLAINT_CREATED
+  RESOLVED
+  ESCALATED
+  CALLBACK_REQUIRED
+  SALES_INQUIRY
+  BILLING_QUERY
+  WRONG_NUMBER
+  SPAM
+  NOT_QUALIFIED
+  PENDING
+}
+
+enum TicketCategory {
+  WEBSITE_ISSUE
+  MOBILE_APP_ISSUE
+  DIGITAL_MARKETING_ISSUE
+  AI_AUTOMATION_ISSUE
+  BILLING_ISSUE
+  PROJECT_DELAY
+  TECHNICAL_SUPPORT
+  SERVICE_QUALITY_ISSUE
+  GENERAL_COMPLAINT
+  OTHER
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_FOR_CUSTOMER
+  ESCALATED
+  RESOLVED
+  CLOSED
+}
+
+enum TransferStatus {
+  REQUESTED
+  CONNECTED
+  FAILED
+  CANCELLED
+}
+
+enum IVRActionType {
+  ROUTE_DEPARTMENT
+  TRANSFER_NUMBER
+  CREATE_CALLBACK
+  HUMAN_QUEUE
+}
+
+model User {
+  id                 String         @id @default(cuid())
+  name               String
+  email              String         @unique
+  phone              String?
+  passwordHash       String
+  role               Role
+  departmentId       String?
+  department         Department?    @relation(fields: [departmentId], references: [id])
+  status             UserStatus     @default(ACTIVE)
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+  assignedTickets    Ticket[]       @relation("AssignedTickets")
+  calls              Call[]         @relation("AgentCalls")
+  agentStatus        AgentStatus?
+  auditLogs          AuditLog[]
+  transfersFromAgent CallTransfer[] @relation("FromAgentTransfers")
+  transfersToAgent   CallTransfer[] @relation("ToAgentTransfers")
+
+  @@index([role])
+  @@index([departmentId])
+}
+
+model Department {
+  id                      String             @id @default(cuid())
+  name                    String             @unique
+  description             String?
+  transferNumber          String?
+  fallbackNumber          String?
+  workingHours            String?
+  isActive                Boolean            @default(true)
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @updatedAt
+  users                   User[]
+  calls                   Call[]
+  tickets                 Ticket[]
+  ivrOptions              IVROption[]
+  voiceAgentPrompts       VoiceAgentPrompt[]
+  transfersFromDepartment CallTransfer[]     @relation("FromDepartmentTransfers")
+  transfersToDepartment   CallTransfer[]     @relation("ToDepartmentTransfers")
+}
+
+model Customer {
+  id           String   @id @default(cuid())
+  name         String
+  phone        String   @unique
+  whatsapp     String?
+  email        String?
+  businessName String?
+  businessType String?
+  city         String?
+  serviceType  String?
+  status       String   @default("ACTIVE")
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  calls        Call[]
+  tickets      Ticket[]
+
+  @@index([phone])
+  @@index([email])
+}
+
+model Call {
+  id              String         @id @default(cuid())
+  omniCallId      String?        @unique
+  provider        String         @default("twilio")
+  providerCallId  String?        @unique
+  providerStatus  String?
+  providerPayload Json?
+  direction       CallDirection
+  fromNumber      String
+  toNumber        String
+  customerId      String?
+  customer        Customer?      @relation(fields: [customerId], references: [id])
+  agentId         String?
+  agent           User?          @relation("AgentCalls", fields: [agentId], references: [id])
+  departmentId    String?
+  department      Department?    @relation(fields: [departmentId], references: [id])
+  status          CallStatus     @default(RINGING)
+  startTime       DateTime       @default(now())
+  endTime         DateTime?
+  duration        Int?
+  recordingUrl    String?
+  transcript      String?
+  aiSummary       String?
+  intent          String?
+  structuredData  Json?
+  notes           String?
+  outcome         CallOutcome    @default(PENDING)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  ticket          Ticket?
+  transfers       CallTransfer[]
+  agentStatuses   AgentStatus[]
+
+  @@index([createdAt])
+  @@index([status])
+  @@index([direction])
+  @@index([departmentId])
+  @@index([agentId])
+  @@index([provider])
+}
+
+model VoiceAgentPrompt {
+  id                  String      @id @default(cuid())
+  title               String
+  departmentId        String?
+  department          Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  language            String      @default("en")
+  tone                String      @default("Professional")
+  greetingMessage     String
+  systemPrompt        String
+  fallbackMessage     String
+  transferInstruction String?
+  isActive            Boolean     @default(false)
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  @@index([departmentId])
+  @@index([language])
+  @@index([isActive])
+  @@index([departmentId, language, isActive])
+}
+
+model Ticket {
+  id              String         @id @default(cuid())
+  ticketNumber    String         @unique
+  customerId      String
+  customer        Customer       @relation(fields: [customerId], references: [id])
+  callId          String?        @unique
+  call            Call?          @relation(fields: [callId], references: [id])
+  departmentId    String?
+  department      Department?    @relation(fields: [departmentId], references: [id])
+  assignedAgentId String?
+  assignedAgent   User?          @relation("AssignedTickets", fields: [assignedAgentId], references: [id])
+  category        TicketCategory
+  priority        TicketPriority @default(MEDIUM)
+  status          TicketStatus   @default(OPEN)
+  subject         String
+  description     String
+  internalNotes   String?
+  dueDate         DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([status])
+  @@index([priority])
+  @@index([departmentId])
+  @@index([assignedAgentId])
+  @@index([createdAt])
+}
+
+model CallTransfer {
+  id               String         @id @default(cuid())
+  callId           String
+  call             Call           @relation(fields: [callId], references: [id])
+  fromDepartmentId String?
+  fromDepartment   Department?    @relation("FromDepartmentTransfers", fields: [fromDepartmentId], references: [id])
+  toDepartmentId   String?
+  toDepartment     Department?    @relation("ToDepartmentTransfers", fields: [toDepartmentId], references: [id])
+  fromAgentId      String?
+  fromAgent        User?          @relation("FromAgentTransfers", fields: [fromAgentId], references: [id])
+  toAgentId        String?
+  toAgent          User?          @relation("ToAgentTransfers", fields: [toAgentId], references: [id])
+  transferNumber   String
+  status           TransferStatus @default(REQUESTED)
+  reason           String?
+  createdAt        DateTime       @default(now())
+
+  @@index([callId])
+  @@index([status])
+}
+
+model AgentStatus {
+  id            String        @id @default(cuid())
+  agentId       String        @unique
+  agent         User          @relation(fields: [agentId], references: [id])
+  status        AgentPresence @default(OFFLINE)
+  currentCallId String?
+  currentCall   Call?         @relation(fields: [currentCallId], references: [id])
+  lastUpdatedAt DateTime      @updatedAt
+
+  @@index([status])
+}
+
+model IVRMenu {
+  id                  String      @id @default(cuid())
+  name                String
+  greetingMessage     String
+  noInputMessage      String
+  invalidInputMessage String
+  isActive            Boolean     @default(true)
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+  options             IVROption[]
+}
+
+model IVROption {
+  id                 String        @id @default(cuid())
+  ivrMenuId          String
+  ivrMenu            IVRMenu       @relation(fields: [ivrMenuId], references: [id], onDelete: Cascade)
+  digit              String
+  voiceKeyword       String
+  label              String
+  actionType         IVRActionType
+  targetDepartmentId String?
+  targetDepartment   Department?   @relation(fields: [targetDepartmentId], references: [id])
+  targetPhoneNumber  String?
+  createdAt          DateTime      @default(now())
+
+  @@unique([ivrMenuId, digit])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+  @@index([entityType])
+  @@index([createdAt])
+}

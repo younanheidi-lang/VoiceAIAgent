@@ -1,0 +1,2 @@
+ALTER TABLE "Call" ADD COLUMN "intent" TEXT;
+ALTER TABLE "Call" ADD COLUMN "structuredData" JSONB;
